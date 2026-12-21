@@ -21,7 +21,7 @@ def ask(chat_id, text):
             headers={"x-goog-api-key": KEY},
             json=data, timeout=60,
         )
-        print(model, r.status_code, r.text[:300])
+        print(model, r.status_code, r.text[:300],flush=True)
         if r.ok:
             ans = r.json()["candidates"][0]["content"]["parts"][0]["text"]
             h.append({"role": "model", "parts": [{"text": ans}]})
