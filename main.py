@@ -18,4 +18,4 @@ def answer(m):
     else:
         bot.send_message(m.chat.id, "Понял, Сэр! Напиши 'придумай объявление' или 'придумай идеи для видео'")
 
-bot.polling(none_stop=True)
+bot.infinity_polling()
