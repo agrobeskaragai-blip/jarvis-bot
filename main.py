@@ -15,6 +15,8 @@ history = {}
 
 PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Если вопрос про свежие события, погоду, цены, новости или спорт, обязательно поищи в интернете и отвечай по найденному."
 
+SEARCH_WORDS = ["погод", "новост", "курс", "цена", "стоит", "сегодня", "завтра", "вчера", "матч", "счёт", "счет", "выиграл", "последн", "актуальн", "погугли", "найди в интернете", "что нового"]
+
 class Ping(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -33,15 +35,14 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
     parts = [{"text": text}]
     if media:
         parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(media).decode()}})
-    h.append({"role": "user", "parts": parts})
     today = datetime.now(timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M")
     data = {
         "systemInstruction": {"parts": [{"text": PROMPT + f" Сейчас {today} по времени Казахстана."}]},
-        "contents": h[-12:],
+        "contents": h[-12:] + [{"role": "user", "parts": parts}],
     }
-    if not media:
+    if not media and any(w in text.lower() for w in SEARCH_WORDS):
         data["tools"] = [{"googleSearch": {}}]
-    for model in ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+    for model in ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]:
         r = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             headers={"x-goog-api-key": KEY},
@@ -51,6 +52,7 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
         if r.ok:
             cand = r.json()["candidates"][0]
             ans = "".join(p.get("text", "") for p in cand["content"]["parts"])
+            h.append({"role": "user", "parts": [{"text": text}]})
             h.append({"role": "model", "parts": [{"text": ans}]})
             chunks = cand.get("groundingMetadata", {}).get("groundingChunks", [])
             links = []
@@ -64,17 +66,19 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
     return "Сэр, мои мозги временно недоступны. Попробуй ещё раз через минуту."
 
 def translate(prompt):
-    try:
-        r = requests.post(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
-            headers={"x-goog-api-key": KEY},
-            json={"contents": [{"parts": [{"text": "Rewrite this as a detailed English prompt for an image generator. Keep every attribute, clothing and object from the request, describe them explicitly on the main subject. Reply with the prompt only: " + prompt}]}]},
-            timeout=30,
-        )
-        if r.ok:
-            return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception as e:
-        print("translate error", e, flush=True)
+    for model in ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]:
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": KEY},
+                json={"contents": [{"parts": [{"text": "Rewrite this as a detailed English prompt for an image generator. Keep every attribute, clothing and object from the request, describe them explicitly on the main subject. Reply with the prompt only: " + prompt}]}]},
+                timeout=30,
+            )
+            print("translate", model, r.status_code, flush=True)
+            if r.ok:
+                return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception as e:
+            print("translate error", e, flush=True)
     return prompt
 
 def draw(m, prompt):
