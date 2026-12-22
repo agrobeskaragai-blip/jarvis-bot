@@ -68,7 +68,7 @@ def translate(prompt):
         r = requests.post(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
             headers={"x-goog-api-key": KEY},
-            json={"contents": [{"parts": [{"text": "Translate this image prompt to English, reply with translation only, add detail: " + prompt}]}]},
+            json={"contents": [{"parts": [{"text": "Rewrite this as a detailed English prompt for an image generator. Keep every attribute, clothing and object from the request, describe them explicitly on the main subject. Reply with the prompt only: " + prompt}]}]},
             timeout=30,
         )
         if r.ok:
@@ -81,7 +81,7 @@ def draw(m, prompt):
     bot.send_chat_action(m.chat.id, "upload_photo")
     prompt = translate(prompt)
     print("prompt:", prompt, flush=True)
-    url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=1024&height=1024&model=flux&seed={random.randint(1, 999999)}&nologo=true"
+    url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=1024&height=1024&model=zimage&enhance=true&seed={random.randint(1, 999999)}&nologo=true"
     try:
         r = requests.get(url, timeout=120)
         print("image", r.status_code, len(r.content), flush=True)
