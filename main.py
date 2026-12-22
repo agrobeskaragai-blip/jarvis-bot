@@ -9,17 +9,17 @@ history = {}
 
 PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки."
 
-def ask(chat_id, text, photo=None):
+def ask(chat_id, text, media=None, mime="image/jpeg"):
     h = history.setdefault(chat_id, [])
     parts = [{"text": text}]
-    if photo:
-        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(photo).decode()}})
+    if media:
+        parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(media).decode()}})
     h.append({"role": "user", "parts": parts})
     data = {
         "systemInstruction": {"parts": [{"text": PROMPT}]},
         "contents": h[-12:],
     }
-    for model in ["gemini-3.5-flash-lite" ,  "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+    for model in ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
         r = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             headers={"x-goog-api-key": KEY},
@@ -34,7 +34,7 @@ def ask(chat_id, text, photo=None):
 
 @bot.message_handler(commands=["start"])
 def start(m):
-    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши или скидывай фото.")
+    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые.")
 
 @bot.message_handler(content_types=["photo"])
 def photo(m):
@@ -42,6 +42,14 @@ def photo(m):
     file = bot.get_file(m.photo[-1].file_id)
     img = bot.download_file(file.file_path)
     bot.reply_to(m, ask(m.chat.id, m.caption or "Что на фото? Опиши коротко и живо.", img))
+
+@bot.message_handler(content_types=["voice", "audio"])
+def voice(m):
+    bot.send_chat_action(m.chat.id, "typing")
+    v = m.voice or m.audio
+    file = bot.get_file(v.file_id)
+    audio = bot.download_file(file.file_path)
+    bot.reply_to(m, ask(m.chat.id, "Это моё голосовое сообщение. Послушай и ответь на него, как в обычном разговоре.", audio, "audio/ogg"))
 
 @bot.message_handler(func=lambda m: True)
 def chat(m):
