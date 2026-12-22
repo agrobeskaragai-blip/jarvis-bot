@@ -1,6 +1,10 @@
 import os
+import io
 import base64
+import random
 import threading
+import urllib.parse
+from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import requests
 import telebot
@@ -9,7 +13,7 @@ bot = telebot.TeleBot(os.getenv("BOT_TOKEN"))
 KEY = os.getenv("GEMINI_API_KEY")
 history = {}
 
-PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки."
+PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Если вопрос про свежие события, погоду, цены, новости или спорт, обязательно поищи в интернете и отвечай по найденному."
 
 class Ping(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -30,10 +34,13 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
     if media:
         parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(media).decode()}})
     h.append({"role": "user", "parts": parts})
+    today = datetime.now(timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M")
     data = {
-        "systemInstruction": {"parts": [{"text": PROMPT}]},
+        "systemInstruction": {"parts": [{"text": PROMPT + f" Сейчас {today} по времени Казахстана."}]},
         "contents": h[-12:],
     }
+    if not media:
+        data["tools"] = [{"google_search": {}}]
     for model in ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
         r = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -42,14 +49,36 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
         )
         print(model, r.status_code, r.text[:300], flush=True)
         if r.ok:
-            ans = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            cand = r.json()["candidates"][0]
+            ans = "".join(p.get("text", "") for p in cand["content"]["parts"])
             h.append({"role": "model", "parts": [{"text": ans}]})
+            chunks = cand.get("groundingMetadata", {}).get("groundingChunks", [])
+            links = []
+            for c in chunks:
+                web = c.get("web", {})
+                if web.get("uri") and web["uri"] not in links:
+                    links.append(web["uri"])
+            if links:
+                ans += "\n\nИсточники:\n" + "\n".join(links[:3])
             return ans.replace("*", "")
     return "Сэр, мои мозги временно недоступны. Попробуй ещё раз через минуту."
 
+def draw(m, prompt):
+    bot.send_chat_action(m.chat.id, "upload_photo")
+    url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=1024&height=1024&model=flux&seed={random.randint(1, 999999)}&nologo=true"
+    try:
+        r = requests.get(url, timeout=120)
+        print("image", r.status_code, len(r.content), flush=True)
+        if r.ok and len(r.content) > 10000:
+            bot.send_photo(m.chat.id, io.BytesIO(r.content), caption="Готово, сэр. Как вам?")
+            return
+    except Exception as e:
+        print("image error", e, flush=True)
+    bot.reply_to(m, "Сэр, художник временно недоступен. Попробуй ещё раз.")
+
 @bot.message_handler(commands=["start"])
 def start(m):
-    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые.")
+    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу поискать в интернете и нарисовать картинку, просто скажи: нарисуй кота.")
 
 @bot.message_handler(content_types=["photo"])
 def photo(m):
@@ -68,8 +97,15 @@ def voice(m):
 
 @bot.message_handler(func=lambda m: True)
 def chat(m):
+    text = (m.text or "").strip()
+    low = text.lower()
+    for word in ["нарисуй", "сгенерируй", "нарисовать", "картинку", "изображение"]:
+        if low.startswith(word):
+            prompt = text[len(word):].strip(" :,-") or "красивый робот Джарвис"
+            draw(m, prompt)
+            return
     bot.send_chat_action(m.chat.id, "typing")
-    bot.reply_to(m, ask(m.chat.id, m.text))
+    bot.reply_to(m, ask(m.chat.id, text))
 
 print("Jarvis started", flush=True)
 bot.infinity_polling()
