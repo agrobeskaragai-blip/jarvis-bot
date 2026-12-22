@@ -19,7 +19,7 @@ def ask(chat_id, text, photo=None):
         "systemInstruction": {"parts": [{"text": PROMPT}]},
         "contents": h[-12:],
     }
-    for model in ["gemini-3.5-flash-lite", "gemini-3.0-flash"]:
+    for model in ["gemini-3.5-flash-lite" ,  "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
         r = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             headers={"x-goog-api-key": KEY},
