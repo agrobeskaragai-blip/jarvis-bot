@@ -1,5 +1,7 @@
 import os
 import base64
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import requests
 import telebot
 
@@ -8,6 +10,19 @@ KEY = os.getenv("GEMINI_API_KEY")
 history = {}
 
 PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки."
+
+class Ping(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Jarvis alive")
+    def log_message(self, *a):
+        pass
+
+threading.Thread(
+    target=lambda: HTTPServer(("0.0.0.0", int(os.getenv("PORT", 10000))), Ping).serve_forever(),
+    daemon=True,
+).start()
 
 def ask(chat_id, text, media=None, mime="image/jpeg"):
     h = history.setdefault(chat_id, [])
