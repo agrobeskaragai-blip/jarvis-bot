@@ -1,6 +1,7 @@
 import os
 import io
 import re
+import time
 import base64
 import random
 import threading
@@ -127,17 +128,20 @@ def draw(m, prompt):
     bot.send_chat_action(m.chat.id, "upload_photo")
     prompt = translate(prompt)
     print("prompt:", prompt, flush=True)
-    for model in ["flux", "turbo"]:
-        url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=1024&height=1024&model={model}&enhance=true&seed={random.randint(1, 999999)}&nologo=true"
+    url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=768&height=768&model=flux&seed={random.randint(1, 999999)}&nologo=true"
+    for attempt in range(3):
         try:
             r = requests.get(url, timeout=120)
-            print("image", model, r.status_code, len(r.content), flush=True)
+            print("image", attempt, r.status_code, len(r.content), flush=True)
             if r.ok and len(r.content) > 10000:
                 bot.send_photo(m.chat.id, io.BytesIO(r.content), caption="Готово, сэр. Как вам?")
                 return
         except Exception as e:
-            print("image error", model, e, flush=True)
-    bot.reply_to(m, "Сэр, художник временно недоступен. Попробуй ещё раз.")
+            print("image error", e, flush=True)
+        if attempt < 2:
+            bot.send_chat_action(m.chat.id, "upload_photo")
+            time.sleep(45)
+    bot.reply_to(m, "Сэр, художник временно недоступен. Попробуй ещё раз через минуту.")
 
 @bot.message_handler(commands=["start"])
 def start(m):
