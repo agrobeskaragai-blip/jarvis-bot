@@ -14,7 +14,7 @@ bot = telebot.TeleBot(os.getenv("BOT_TOKEN"))
 KEY = os.getenv("GEMINI_API_KEY")
 history = {}
 
-PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Если в вопросе есть данные из интернета, отвечай по ним, не выдумывай цифры."
+PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Ты умеешь рисовать картинки, никогда не говори что не умеешь. Если в вопросе есть данные из интернета, отвечай по ним, не выдумывай цифры."
 
 SEARCH_WORDS = ["новост", "курс", "цена", "стоит", "матч", "счёт", "счет", "выиграл", "погугли", "найди в интернете", "что нового"]
 
@@ -113,7 +113,7 @@ def translate(prompt):
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 headers={"x-goog-api-key": KEY},
-                json={"contents": [{"parts": [{"text": "Rewrite this as a detailed English prompt for an image generator. Keep every attribute, clothing and object from the request, describe them explicitly on the main subject. Reply with the prompt only: " + prompt}]}]},
+                json={"contents": [{"parts": [{"text": "Rewrite this as a detailed English prompt for an image generator. Keep every attribute, clothing and object. If the main subject is an animal, its head, face, ears and whiskers must be clearly visible and there must be no human in the image. Start the prompt with the main subject. Reply with the prompt only: " + prompt}]}]},
                 timeout=30,
             )
             print("translate", model, r.status_code, flush=True)
@@ -127,11 +127,11 @@ def draw(m, prompt):
     bot.send_chat_action(m.chat.id, "upload_photo")
     prompt = translate(prompt)
     print("prompt:", prompt, flush=True)
-    for model in ["flux", "turbo", "zimage"]:
+    for model in ["flux", "turbo"]:
         url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=1024&height=1024&model={model}&enhance=true&seed={random.randint(1, 999999)}&nologo=true"
         try:
             r = requests.get(url, timeout=120)
-            print("image", model, r.status_code, len(r.content), r.text[:150] if len(r.content) < 10000 else "", flush=True)
+            print("image", model, r.status_code, len(r.content), flush=True)
             if r.ok and len(r.content) > 10000:
                 bot.send_photo(m.chat.id, io.BytesIO(r.content), caption="Готово, сэр. Как вам?")
                 return
@@ -162,9 +162,9 @@ def voice(m):
 def chat(m):
     text = (m.text or "").strip()
     low = text.lower()
-    for word in ["нарисуй", "сгенерируй", "нарисовать", "картинку", "изображение"]:
-        if low.startswith(word):
-            prompt = text[len(word):].strip(" :,-") or "красивый робот Джарвис"
+    for word in ["нарисуй", "сгенерируй", "нарисовать"]:
+        if word in low:
+            prompt = text[low.index(word) + len(word):].strip(" :,-") or "красивый робот Джарвис"
             draw(m, prompt)
             return
     bot.send_chat_action(m.chat.id, "typing")
