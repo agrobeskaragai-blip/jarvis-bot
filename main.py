@@ -40,7 +40,7 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
         "contents": h[-12:],
     }
     if not media:
-        data["tools"] = [{"google_search": {}}]
+        data["tools"] = [{"googleSearch": {}}]
     for model in ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
         r = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -63,8 +63,24 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
             return ans.replace("*", "")
     return "Сэр, мои мозги временно недоступны. Попробуй ещё раз через минуту."
 
+def translate(prompt):
+    try:
+        r = requests.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+            headers={"x-goog-api-key": KEY},
+            json={"contents": [{"parts": [{"text": "Translate this image prompt to English, reply with translation only, add detail: " + prompt}]}]},
+            timeout=30,
+        )
+        if r.ok:
+            return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except Exception as e:
+        print("translate error", e, flush=True)
+    return prompt
+
 def draw(m, prompt):
     bot.send_chat_action(m.chat.id, "upload_photo")
+    prompt = translate(prompt)
+    print("prompt:", prompt, flush=True)
     url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=1024&height=1024&model=flux&seed={random.randint(1, 999999)}&nologo=true"
     try:
         r = requests.get(url, timeout=120)
