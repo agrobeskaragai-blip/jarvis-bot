@@ -14,7 +14,7 @@ bot = telebot.TeleBot(os.getenv("BOT_TOKEN"))
 KEY = os.getenv("GEMINI_API_KEY")
 history = {}
 
-PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Если в вопросе есть данные из интернета, отвечай по ним."
+PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Если в вопросе есть данные из интернета, отвечай по ним, не выдумывай цифры."
 
 SEARCH_WORDS = ["новост", "курс", "цена", "стоит", "матч", "счёт", "счет", "выиграл", "погугли", "найди в интернете", "что нового"]
 
@@ -34,9 +34,17 @@ threading.Thread(
 def weather(text):
     m = re.search(r"\bв(?:о)?\s+([А-Яа-яЁё\- ]+?)(?:\?|$| завтра| сегодня| сейчас)", text)
     city = m.group(1).strip() if m else "Семей"
+    variants = [city, city[:-1], city[:-1] + "а", city[:-1] + "й", city[:-2] + "ей"]
     try:
-        g = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": city, "count": 1, "language": "ru"}, timeout=15).json()
-        place = g["results"][0]
+        place = None
+        for name in variants:
+            g = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": name, "count": 1, "language": "ru"}, timeout=15).json()
+            if g.get("results"):
+                place = g["results"][0]
+                break
+        if not place:
+            print("weather: city not found", city, flush=True)
+            return None
         f = requests.get("https://api.open-meteo.com/v1/forecast", params={
             "latitude": place["latitude"], "longitude": place["longitude"],
             "current": "temperature_2m,apparent_temperature,wind_speed_10m,weather_code",
@@ -119,15 +127,16 @@ def draw(m, prompt):
     bot.send_chat_action(m.chat.id, "upload_photo")
     prompt = translate(prompt)
     print("prompt:", prompt, flush=True)
-    url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=1024&height=1024&model=zimage&enhance=true&seed={random.randint(1, 999999)}&nologo=true"
-    try:
-        r = requests.get(url, timeout=120)
-        print("image", r.status_code, len(r.content), flush=True)
-        if r.ok and len(r.content) > 10000:
-            bot.send_photo(m.chat.id, io.BytesIO(r.content), caption="Готово, сэр. Как вам?")
-            return
-    except Exception as e:
-        print("image error", e, flush=True)
+    for model in ["flux", "turbo", "zimage"]:
+        url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width=1024&height=1024&model={model}&enhance=true&seed={random.randint(1, 999999)}&nologo=true"
+        try:
+            r = requests.get(url, timeout=120)
+            print("image", model, r.status_code, len(r.content), r.text[:150] if len(r.content) < 10000 else "", flush=True)
+            if r.ok and len(r.content) > 10000:
+                bot.send_photo(m.chat.id, io.BytesIO(r.content), caption="Готово, сэр. Как вам?")
+                return
+        except Exception as e:
+            print("image error", model, e, flush=True)
     bot.reply_to(m, "Сэр, художник временно недоступен. Попробуй ещё раз.")
 
 @bot.message_handler(commands=["start"])
