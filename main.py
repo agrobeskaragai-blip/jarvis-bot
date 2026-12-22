@@ -1,5 +1,6 @@
 import os
 import io
+import re
 import base64
 import random
 import threading
@@ -13,9 +14,9 @@ bot = telebot.TeleBot(os.getenv("BOT_TOKEN"))
 KEY = os.getenv("GEMINI_API_KEY")
 history = {}
 
-PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Если вопрос про свежие события, погоду, цены, новости или спорт, обязательно поищи в интернете и отвечай по найденному."
+PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Если в вопросе есть данные из интернета, отвечай по ним."
 
-SEARCH_WORDS = ["погод", "новост", "курс", "цена", "стоит", "сегодня", "завтра", "вчера", "матч", "счёт", "счет", "выиграл", "последн", "актуальн", "погугли", "найди в интернете", "что нового"]
+SEARCH_WORDS = ["новост", "курс", "цена", "стоит", "матч", "счёт", "счет", "выиграл", "погугли", "найди в интернете", "что нового"]
 
 class Ping(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -30,39 +31,72 @@ threading.Thread(
     daemon=True,
 ).start()
 
+def weather(text):
+    m = re.search(r"\bв(?:о)?\s+([А-Яа-яЁё\- ]+?)(?:\?|$| завтра| сегодня| сейчас)", text)
+    city = m.group(1).strip() if m else "Семей"
+    try:
+        g = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": city, "count": 1, "language": "ru"}, timeout=15).json()
+        place = g["results"][0]
+        f = requests.get("https://api.open-meteo.com/v1/forecast", params={
+            "latitude": place["latitude"], "longitude": place["longitude"],
+            "current": "temperature_2m,apparent_temperature,wind_speed_10m,weather_code",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "timezone": "auto", "forecast_days": 3,
+        }, timeout=15).json()
+        cur, day = f["current"], f["daily"]
+        info = (f"Город: {place['name']}. Сейчас {cur['temperature_2m']}°C, ощущается как {cur['apparent_temperature']}°C, "
+                f"ветер {cur['wind_speed_10m']} км/ч. Сегодня от {day['temperature_2m_min'][0]} до {day['temperature_2m_max'][0]}°C, "
+                f"шанс осадков {day['precipitation_probability_max'][0]}%. Завтра от {day['temperature_2m_min'][1]} до {day['temperature_2m_max'][1]}°C, "
+                f"шанс осадков {day['precipitation_probability_max'][1]}%.")
+        print("weather:", info, flush=True)
+        return info
+    except Exception as e:
+        print("weather error", e, flush=True)
+        return None
+
 def ask(chat_id, text, media=None, mime="image/jpeg"):
     h = history.setdefault(chat_id, [])
-    parts = [{"text": text}]
+    extra = ""
+    if not media and "погод" in text.lower():
+        w = weather(text)
+        if w:
+            extra = f"\n\nДанные о погоде из интернета: {w} Ответь по ним."
+    parts = [{"text": text + extra}]
     if media:
         parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(media).decode()}})
     today = datetime.now(timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M")
-    data = {
+    base = {
         "systemInstruction": {"parts": [{"text": PROMPT + f" Сейчас {today} по времени Казахстана."}]},
         "contents": h[-12:] + [{"role": "user", "parts": parts}],
     }
+    variants = []
     if not media and any(w in text.lower() for w in SEARCH_WORDS):
-        data["tools"] = [{"googleSearch": {}}]
-    for model in ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]:
-        r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            headers={"x-goog-api-key": KEY},
-            json=data, timeout=60,
-        )
-        print(model, r.status_code, r.text[:300], flush=True)
-        if r.ok:
-            cand = r.json()["candidates"][0]
-            ans = "".join(p.get("text", "") for p in cand["content"]["parts"])
-            h.append({"role": "user", "parts": [{"text": text}]})
-            h.append({"role": "model", "parts": [{"text": ans}]})
-            chunks = cand.get("groundingMetadata", {}).get("groundingChunks", [])
-            links = []
-            for c in chunks:
-                web = c.get("web", {})
-                if web.get("uri") and web["uri"] not in links:
-                    links.append(web["uri"])
-            if links:
-                ans += "\n\nИсточники:\n" + "\n".join(links[:3])
-            return ans.replace("*", "")
+        with_search = dict(base)
+        with_search["tools"] = [{"googleSearch": {}}]
+        variants.append(with_search)
+    variants.append(base)
+    for data in variants:
+        for model in ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": KEY},
+                json=data, timeout=60,
+            )
+            print(model, "search" if "tools" in data else "plain", r.status_code, r.text[:200], flush=True)
+            if r.ok:
+                cand = r.json()["candidates"][0]
+                ans = "".join(p.get("text", "") for p in cand["content"]["parts"])
+                h.append({"role": "user", "parts": [{"text": text}]})
+                h.append({"role": "model", "parts": [{"text": ans}]})
+                chunks = cand.get("groundingMetadata", {}).get("groundingChunks", [])
+                links = []
+                for c in chunks:
+                    web = c.get("web", {})
+                    if web.get("uri") and web["uri"] not in links:
+                        links.append(web["uri"])
+                if links:
+                    ans += "\n\nИсточники:\n" + "\n".join(links[:3])
+                return ans.replace("*", "")
     return "Сэр, мои мозги временно недоступны. Попробуй ещё раз через минуту."
 
 def translate(prompt):
@@ -98,7 +132,7 @@ def draw(m, prompt):
 
 @bot.message_handler(commands=["start"])
 def start(m):
-    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу поискать в интернете и нарисовать картинку, просто скажи: нарисуй кота.")
+    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу сказать погоду и нарисовать картинку, просто скажи: нарисуй кота.")
 
 @bot.message_handler(content_types=["photo"])
 def photo(m):
