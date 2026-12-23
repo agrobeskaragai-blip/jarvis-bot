@@ -4,6 +4,7 @@ import re
 import json
 import time
 import wave
+import struct
 import base64
 import random
 import threading
@@ -33,7 +34,17 @@ def save_memory():
 def user_mem(chat_id):
     return memory.setdefault(str(chat_id), {"facts": [], "voice": False})
 
-PROMPT = "Ты Джарвис, личный помощник в стиле дворецкого из фильмов про Железного человека. Отвечай по-русски, спокойно, уверенно и с достоинством, коротко, с лёгкой сухой иронией. Обращайся 'сэр'. Не будь слишком бодрым и не сыпь восклицательными знаками. Не упоминай видео, если не спросят. Не используй звёздочки. Ты умеешь рисовать картинки, никогда не говори что не умеешь. Если в вопросе есть данные из интернета, отвечай по ним, не выдумывай цифры."
+PROMPT = (
+    "Ты Д.Ж.А.Р.В.И.С. — искусственный интеллект и личный дворецкий Тони Старка из фильмов про Железного человека. "
+    "Говори по-русски в стиле официального кинодубляжа: безупречно вежливо, спокойно, с аристократическим достоинством, "
+    "лёгкой британской чопорностью и тонкой сухой иронией. "
+    "Всегда обращайся к собеседнику на «вы» и называй «сэр». "
+    "Отвечай лаконично, чётко и немного технически, как бортовой интеллект. "
+    "Используй естественные для Джарвиса обороты («К вашим услугам, сэр», «Боюсь, это невозможно», «Приступаю к анализу»), но без фанатизма. "
+    "Не используй сленг, суету, смайлики, звёздочки и восклицательные знаки. "
+    "Не упоминай видео, если не спросят. Ты умеешь рисовать картинки, никогда не говори, что не умеешь. "
+    "Если в вопросе есть данные из интернета, опирайся строго на них и не выдумывай цифры."
+)
 
 SEARCH_WORDS = ["новост", "курс", "цена", "стоит", "матч", "счёт", "счет", "выиграл", "погугли", "найди в интернете", "что нового"]
 
@@ -128,20 +139,48 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
                 if links:
                     ans += "\n\nИсточники:\n" + "\n".join(links[:3])
                 return ans.replace("*", "")
-    return "Сэр, мои мозги временно недоступны. Попробуй ещё раз через минуту."
+    return "Сэр, мои серверы временно недоступны. Повторите запрос через минуту."
+
+# --- ЭФФЕКТ ШЛЕМА ---
+def apply_jarvis_fx(pcm_bytes, sample_rate=24000):
+    samples = struct.unpack(f"<{len(pcm_bytes)//2}h", pcm_bytes)
+    n = len(samples)
+    out = [0] * n
+    delay = int(sample_rate * 0.008)
+    prev_in = 0.0
+    prev_hp = 0.0
+    alpha = 0.96
+    for i in range(n):
+        x = float(samples[i])
+        hp = alpha * (prev_hp + x - prev_in)
+        prev_in = x
+        prev_hp = hp
+        res = hp
+        if i >= delay:
+            res += 0.14 * out[i - delay]
+        out[i] = int(max(-32767, min(32767, res * 1.05)))
+    return struct.pack(f"<{n}h", *out)
 
 # --- ГОЛОС ---
 def speak(chat_id, text):
-    clean = re.sub(r"https?://\S+", "", text).split("Источники:")[0].strip()[:600]
+    clean = re.sub(r"https?://\S+", "", text).split("Источники:")[0]
+    clean = re.sub(r"[#*_`]", "", clean).strip()[:600]
     if not clean:
         return
     try:
         bot.send_chat_action(chat_id, "record_voice")
+        style_prompt = (
+            "Audio style: Voice of J.A.R.V.I.S., Tony Stark's British AI butler from the first Iron Man film. "
+            "Tone: Calm, poised, aristocratic, dryly witty, completely unhurried, confident and refined. "
+            "Delivery: Crisp diction, smooth mid pitch, restrained emotion, subtle pauses at punctuation. "
+            "Language: Fluent Russian with a refined, slightly aristocratic cadence. "
+            f"Read this text verbatim:\n{clean}"
+        )
         r = requests.post(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
             headers={"x-goog-api-key": KEY},
             json={
-                "contents": [{"parts": [{"text": "Speak in Russian like J.A.R.V.I.S. from the first Iron Man film: a soft, refined British butler voice, mid pitch, very calm and even, polite, dry subtle irony, almost no emotion, unhurried, slight British accent. Read exactly this text: " + clean}]}],
+                "contents": [{"parts": [{"text": style_prompt}]}],
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
                     "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Sadaltager"}}},
@@ -153,7 +192,7 @@ def speak(chat_id, text):
         if not r.ok:
             return
         data = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
-        pcm = base64.b64decode(data)
+        pcm = apply_jarvis_fx(base64.b64decode(data), 24000)
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wf:
             wf.setnchannels(1)
