@@ -141,10 +141,10 @@ def speak(chat_id, text):
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
             headers={"x-goog-api-key": KEY},
             json={
-                "contents": [{"parts": [{"text": "Прочитай как Джарвис из фильмов про Железного человека: спокойный британский дворецкий, ровный тон, лёгкая ирония, неторопливо, с достоинством. Текст: " + clean}]}],
+                "contents": [{"parts": [{"text": "Speak in Russian like J.A.R.V.I.S. from the first Iron Man film: a soft, refined British butler voice, mid pitch, very calm and even, polite, dry subtle irony, almost no emotion, unhurried, slight British accent. Read exactly this text: " + clean}]}],
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
-                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Iapetus"}}},
+                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Sadaltager"}}},
                 },
             },
             timeout=60,
@@ -162,7 +162,7 @@ def speak(chat_id, text):
             wf.writeframes(pcm)
         buf.seek(0)
         buf.name = "jarvis.wav"
-        bot.send_audio(chat_id, buf)
+        bot.send_document(chat_id, buf)
     except Exception as e:
         print("tts error", e, flush=True)
 
