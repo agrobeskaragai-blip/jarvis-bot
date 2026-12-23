@@ -1,7 +1,9 @@
 import os
 import io
 import re
+import json
 import time
+import wave
 import base64
 import random
 import threading
@@ -15,7 +17,23 @@ bot = telebot.TeleBot(os.getenv("BOT_TOKEN"))
 KEY = os.getenv("GEMINI_API_KEY")
 history = {}
 
-PROMPT = "Ты Джарвис, весёлый друг и помощник. Отвечай по-русски, коротко и живо, шути когда уместно, болтай на любые темы. Не упоминай видео, если не спросят. Не используй звёздочки. Ты умеешь рисовать картинки, никогда не говори что не умеешь. Если в вопросе есть данные из интернета, отвечай по ним, не выдумывай цифры."
+# --- ПАМЯТЬ ---
+MEMORY_FILE = "memory.json"
+try:
+    memory = json.load(open(MEMORY_FILE, encoding="utf-8"))
+except Exception:
+    memory = {}
+
+def save_memory():
+    try:
+        json.dump(memory, open(MEMORY_FILE, "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception as e:
+        print("memory save error", e, flush=True)
+
+def user_mem(chat_id):
+    return memory.setdefault(str(chat_id), {"facts": [], "voice": False})
+
+PROMPT = "Ты Джарвис, личный помощник в стиле дворецкого из фильмов про Железного человека. Отвечай по-русски, спокойно, уверенно и с достоинством, коротко, с лёгкой сухой иронией. Обращайся 'сэр'. Не будь слишком бодрым и не сыпь восклицательными знаками. Не упоминай видео, если не спросят. Не используй звёздочки. Ты умеешь рисовать картинки, никогда не говори что не умеешь. Если в вопросе есть данные из интернета, отвечай по ним, не выдумывай цифры."
 
 SEARCH_WORDS = ["новост", "курс", "цена", "стоит", "матч", "счёт", "счет", "выиграл", "погугли", "найди в интернете", "что нового"]
 
@@ -74,8 +92,12 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
     if media:
         parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(media).decode()}})
     today = datetime.now(timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M")
+    facts = user_mem(chat_id)["facts"]
+    mem_text = ""
+    if facts:
+        mem_text = " Вот что ты помнишь о собеседнике: " + "; ".join(facts) + ". Используй это естественно, не перечисляй без повода."
     base = {
-        "systemInstruction": {"parts": [{"text": PROMPT + f" Сейчас {today} по времени Казахстана."}]},
+        "systemInstruction": {"parts": [{"text": PROMPT + mem_text + f" Сейчас {today} по времени Казахстана."}]},
         "contents": h[-12:] + [{"role": "user", "parts": parts}],
     }
     variants = []
@@ -107,6 +129,47 @@ def ask(chat_id, text, media=None, mime="image/jpeg"):
                     ans += "\n\nИсточники:\n" + "\n".join(links[:3])
                 return ans.replace("*", "")
     return "Сэр, мои мозги временно недоступны. Попробуй ещё раз через минуту."
+
+# --- ГОЛОС ---
+def speak(chat_id, text):
+    clean = re.sub(r"https?://\S+", "", text).split("Источники:")[0].strip()[:600]
+    if not clean:
+        return
+    try:
+        bot.send_chat_action(chat_id, "record_voice")
+        r = requests.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+            headers={"x-goog-api-key": KEY},
+            json={
+                "contents": [{"parts": [{"text": "Скажи спокойно, уверенно и неторопливо, как вежливый дворецкий: " + clean}]}],
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Charon"}}},
+                },
+            },
+            timeout=60,
+        )
+        print("tts", r.status_code, r.text[:200], flush=True)
+        if not r.ok:
+            return
+        data = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+        pcm = base64.b64decode(data)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(pcm)
+        buf.seek(0)
+        buf.name = "jarvis.wav"
+        bot.send_audio(chat_id, buf)
+    except Exception as e:
+        print("tts error", e, flush=True)
+
+def reply(m, text):
+    bot.reply_to(m, text)
+    if user_mem(m.chat.id).get("voice"):
+        speak(m.chat.id, text)
 
 def translate(prompt):
     for model in ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]:
@@ -145,14 +208,14 @@ def draw(m, prompt):
 
 @bot.message_handler(commands=["start"])
 def start(m):
-    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу сказать погоду и нарисовать картинку, просто скажи: нарисуй кота.")
+    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу сказать погоду и нарисовать картинку. Скажи «запомни...» и я запомню, «включи голос» и я заговорю.")
 
 @bot.message_handler(content_types=["photo"])
 def photo(m):
     bot.send_chat_action(m.chat.id, "typing")
     file = bot.get_file(m.photo[-1].file_id)
     img = bot.download_file(file.file_path)
-    bot.reply_to(m, ask(m.chat.id, m.caption or "Что на фото? Опиши коротко и живо.", img))
+    reply(m, ask(m.chat.id, m.caption or "Что на фото? Опиши коротко и живо.", img))
 
 @bot.message_handler(content_types=["voice", "audio"])
 def voice(m):
@@ -160,19 +223,51 @@ def voice(m):
     v = m.voice or m.audio
     file = bot.get_file(v.file_id)
     audio = bot.download_file(file.file_path)
-    bot.reply_to(m, ask(m.chat.id, "Это моё голосовое сообщение. Послушай и ответь на него, как в обычном разговоре.", audio, "audio/ogg"))
+    reply(m, ask(m.chat.id, "Это моё голосовое сообщение. Послушай и ответь на него, как в обычном разговоре.", audio, "audio/ogg"))
 
 @bot.message_handler(func=lambda m: True)
 def chat(m):
     text = (m.text or "").strip()
     low = text.lower()
+    mem = user_mem(m.chat.id)
+    if low.startswith("запомни"):
+        fact = text[len("запомни"):].strip(" :,-")
+        fact = re.sub(r"^что\s+", "", fact, flags=re.I)
+        if fact:
+            mem["facts"].append(fact)
+            save_memory()
+            reply(m, f"Запомнил, сэр: {fact}")
+        else:
+            bot.reply_to(m, "Что именно запомнить, сэр?")
+        return
+    if "что ты помнишь" in low or "что помнишь" in low:
+        if mem["facts"]:
+            reply(m, "Помню вот что:\n" + "\n".join("- " + f for f in mem["facts"]))
+        else:
+            reply(m, "Пока ничего, сэр. Скажи «запомни...» и я запишу.")
+        return
+    if "забудь всё" in low or "забудь все" in low:
+        mem["facts"] = []
+        save_memory()
+        reply(m, "Всё забыл, сэр. Чистый лист.")
+        return
+    if "включи голос" in low:
+        mem["voice"] = True
+        save_memory()
+        reply(m, "Голос включён, сэр. Теперь я говорю вслух.")
+        return
+    if "выключи голос" in low:
+        mem["voice"] = False
+        save_memory()
+        bot.reply_to(m, "Голос выключен, сэр. Снова только текст.")
+        return
     for word in ["нарисуй", "сгенерируй", "нарисовать"]:
         if word in low:
             prompt = text[low.index(word) + len(word):].strip(" :,-") or "красивый робот Джарвис"
             draw(m, prompt)
             return
     bot.send_chat_action(m.chat.id, "typing")
-    bot.reply_to(m, ask(m.chat.id, text))
+    reply(m, ask(m.chat.id, text))
 
 print("Jarvis started", flush=True)
 bot.infinity_polling()
