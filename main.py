@@ -141,10 +141,10 @@ def speak(chat_id, text):
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
             headers={"x-goog-api-key": KEY},
             json={
-                "contents": [{"parts": [{"text": "Скажи спокойно, уверенно и неторопливо, как вежливый дворецкий: " + clean}]}],
+                "contents": [{"parts": [{"text": "Прочитай как Джарвис из фильмов про Железного человека: спокойный британский дворецкий, ровный тон, лёгкая ирония, неторопливо, с достоинством. Текст: " + clean}]}],
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
-                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Charon"}}},
+                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Iapetus"}}},
                 },
             },
             timeout=60,
