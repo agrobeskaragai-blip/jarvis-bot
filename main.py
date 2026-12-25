@@ -210,6 +210,41 @@ def reply(m, text):
     if user_mem(m.chat.id).get("voice"):
         speak(m.chat.id, text)
 
+# --- УТРЕННЯЯ ПОВЕСТКА ---
+def morning_briefing():
+    chat_id = memory.get("owner_chat_id")
+    if not chat_id:
+        print("morning: owner not set", flush=True)
+        return
+    prompt = (
+        "Сделай утреннюю повестку на сегодня. Начни с приветствия. "
+        "Сначала погода в Семее. "
+        "Потом новости: главные события политики Казахстана и мира за сегодня, "
+        "3-5 пунктов, каждый в одном предложении. "
+        "В конце одна короткая фраза на день. "
+        "Опирайся только на данные из интернета, ничего не выдумывай."
+    )
+    text = ask(chat_id, prompt)
+    bot.send_message(chat_id, "Утренняя повестка\n\n" + text)
+    if user_mem(chat_id).get("voice"):
+        speak(chat_id, text)
+
+def morning_loop():
+    kz = timezone(timedelta(hours=5))
+    while True:
+        now = datetime.now(kz)
+        today = now.strftime("%Y-%m-%d")
+        if now.hour == 9 and now.minute == 0 and memory.get("last_briefing_date") != today:
+            memory["last_briefing_date"] = today
+            save_memory()
+            try:
+                morning_briefing()
+            except Exception as e:
+                print("morning error", e, flush=True)
+        time.sleep(30)
+
+threading.Thread(target=morning_loop, daemon=True).start()
+
 def translate(prompt):
     for model in ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]:
         try:
@@ -247,7 +282,7 @@ def draw(m, prompt):
 
 @bot.message_handler(commands=["start"])
 def start(m):
-    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу сказать погоду и нарисовать картинку. Скажи «запомни...» и я запомню, «включи голос» и я заговорю.")
+    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу сказать погоду и нарисовать картинку. Скажи «запомни...» и я запомню, «включи голос» и я заговорю, «включи повестку» и я буду каждое утро в 9:00 присылать погоду и новости.")
 
 @bot.message_handler(content_types=["photo"])
 def photo(m):
@@ -299,6 +334,22 @@ def chat(m):
         mem["voice"] = False
         save_memory()
         bot.reply_to(m, "Голос выключен, сэр. Снова только текст.")
+        return
+    if "включи повестку" in low:
+        memory["owner_chat_id"] = m.chat.id
+        save_memory()
+        reply(m, "Готово, сэр. Каждое утро в 9:00 по времени Казахстана буду присылать повестку: погода в Семее, политика и главные новости.")
+        return
+    if "выключи повестку" in low:
+        memory.pop("owner_chat_id", None)
+        save_memory()
+        bot.reply_to(m, "Повестка выключена, сэр. По утрам беспокоить не буду.")
+        return
+    if "повестка сейчас" in low:
+        memory["owner_chat_id"] = m.chat.id
+        save_memory()
+        reply(m, "Собираю повестку, сэр. Одну минуту.")
+        threading.Thread(target=morning_briefing, daemon=True).start()
         return
     for word in ["нарисуй", "сгенерируй", "нарисовать"]:
         if word in low:
