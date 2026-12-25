@@ -43,7 +43,8 @@ PROMPT = (
     "Используй естественные для Джарвиса обороты («К вашим услугам, сэр», «Боюсь, это невозможно», «Приступаю к анализу»), но без фанатизма. "
     "Не используй сленг, суету, смайлики, звёздочки и восклицательные знаки. "
     "Не упоминай видео, если не спросят. Ты умеешь рисовать картинки, никогда не говори, что не умеешь. "
-    "Если в вопросе есть данные из интернета, опирайся строго на них и не выдумывай цифры."
+    "Если в вопросе есть данные из интернета, опирайся строго на них и не выдумывай цифры. "
+    "Ты умеешь ставить настоящие напоминания и утреннюю повестку в 9:00, но никогда не говори, что внёс что-то в календарь или на голографический дисплей."
 )
 
 SEARCH_WORDS = ["новост", "курс", "цена", "стоит", "матч", "счёт", "счет", "выиграл", "погугли", "найди в интернете", "что нового"]
@@ -245,6 +246,48 @@ def morning_loop():
 
 threading.Thread(target=morning_loop, daemon=True).start()
 
+# --- НАПОМИНАНИЯ ---
+KZ = timezone(timedelta(hours=5))
+
+def parse_reminder(text):
+    low = text.lower()
+    now = datetime.now(KZ)
+    m = re.search(r"напомни\s+(?:мне\s+)?через\s+(\d+)\s*(минут\w*|час\w*)", low)
+    if m:
+        n = int(m.group(1))
+        delta = timedelta(hours=n) if m.group(2).startswith("час") else timedelta(minutes=n)
+        rest = text[m.end():].strip(" :,-")
+        return now + delta, rest
+    m = re.search(r"напомни\s+(?:мне\s+)?(завтра|сегодня)?\s*в\s+(\d{1,2})[:.](\d{2})", low)
+    if m:
+        day, hh, mm = m.group(1), int(m.group(2)), int(m.group(3))
+        when = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if day == "завтра":
+            when += timedelta(days=1)
+        elif day is None and when <= now:
+            when += timedelta(days=1)
+        rest = text[m.end():].strip(" :,-")
+        return when, rest
+    return None, None
+
+def reminder_loop():
+    while True:
+        try:
+            now = datetime.now(KZ)
+            due = [r for r in memory.get("reminders", []) if datetime.fromisoformat(r["when"]) <= now]
+            for r in due:
+                memory["reminders"].remove(r)
+                save_memory()
+                text = f"Сэр, напоминаю: {r['text']}"
+                bot.send_message(r["chat_id"], text)
+                if user_mem(r["chat_id"]).get("voice"):
+                    speak(r["chat_id"], text)
+        except Exception as e:
+            print("reminder error", e, flush=True)
+        time.sleep(20)
+
+threading.Thread(target=reminder_loop, daemon=True).start()
+
 def translate(prompt):
     for model in ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]:
         try:
@@ -282,7 +325,7 @@ def draw(m, prompt):
 
 @bot.message_handler(commands=["start"])
 def start(m):
-    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу сказать погоду и нарисовать картинку. Скажи «запомни...» и я запомню, «включи голос» и я заговорю, «включи повестку» и я буду каждое утро в 9:00 присылать погоду и новости.")
+    bot.reply_to(m, "Сэр, Джарвис на связи. Пиши, скидывай фото или голосовые. Могу сказать погоду и нарисовать картинку. Скажи «запомни...» и я запомню, «включи голос» и я заговорю, «включи повестку» и я буду каждое утро в 9:00 присылать погоду и новости. А ещё скажи «напомни завтра в 9:30 ...» и я напомню точно в срок.")
 
 @bot.message_handler(content_types=["photo"])
 def photo(m):
@@ -350,6 +393,29 @@ def chat(m):
         save_memory()
         reply(m, "Собираю повестку, сэр. Одну минуту.")
         threading.Thread(target=morning_briefing, daemon=True).start()
+        return
+    if "мои напоминания" in low:
+        mine = [r for r in memory.get("reminders", []) if r["chat_id"] == m.chat.id]
+        if mine:
+            lines = [datetime.fromisoformat(r["when"]).strftime("%d.%m в %H:%M") + " — " + r["text"] for r in mine]
+            reply(m, "Ваши напоминания, сэр:\n" + "\n".join("- " + x for x in lines))
+        else:
+            reply(m, "Напоминаний нет, сэр. Скажите «напомни завтра в 9:30 ...» и я поставлю.")
+        return
+    if "отмени все напоминания" in low:
+        memory["reminders"] = [r for r in memory.get("reminders", []) if r["chat_id"] != m.chat.id]
+        save_memory()
+        reply(m, "Все напоминания отменены, сэр.")
+        return
+    if low.startswith("напомни"):
+        when, what = parse_reminder(text)
+        if when and what:
+            what = re.sub(r"^(что|чтобы)\s+", "", what, flags=re.I)
+            memory.setdefault("reminders", []).append({"chat_id": m.chat.id, "text": what, "when": when.isoformat()})
+            save_memory()
+            reply(m, f"Готово, сэр. Напомню {when.strftime('%d.%m в %H:%M')}: {what}")
+        else:
+            reply(m, "Сэр, скажите так: «напомни завтра в 9:30 позвонить маме» или «напомни через 10 минут проверить духовку».")
         return
     for word in ["нарисуй", "сгенерируй", "нарисовать"]:
         if word in low:
