@@ -212,18 +212,36 @@ def reply(m, text):
         speak(m.chat.id, text)
 
 # --- УТРЕННЯЯ ПОВЕСТКА ---
+def get_news():
+    import html
+    titles = []
+    feeds = [
+        "https://news.google.com/rss/search?q=Казахстан+политика&hl=ru&gl=KZ&ceid=KZ:ru",
+        "https://news.google.com/rss/search?q=мировая+политика&hl=ru&gl=KZ&ceid=KZ:ru",
+    ]
+    for url in feeds:
+        try:
+            r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            found = re.findall(r"<title>(.*?)</title>", r.text, re.S)[1:7]
+            titles += [html.unescape(t) for t in found]
+        except Exception as e:
+            print("news error", e, flush=True)
+    return titles
+
 def morning_briefing():
     chat_id = memory.get("owner_chat_id")
     if not chat_id:
         print("morning: owner not set", flush=True)
         return
+    headlines = "\n".join("- " + t for t in get_news())
     prompt = (
         "Сделай утреннюю повестку на сегодня. Начни с приветствия. "
         "Сначала погода в Семее. "
-        "Потом новости: главные события политики Казахстана и мира за сегодня, "
-        "3-5 пунктов, каждый в одном предложении. "
-        "В конце одна короткая фраза на день. "
-        "Опирайся только на данные из интернета, ничего не выдумывай."
+        "Потом сводка политики Казахстана и мира по этим свежим заголовкам, "
+        "выбери 3-5 самых важных, каждый объясни в одном предложении:\n"
+        + headlines +
+        "\nВ конце одна короткая фраза на день. "
+        "Опирайся только на заголовки и погоду, ничего не выдумывай и не говори, что данных нет."
     )
     text = ask(chat_id, prompt)
     bot.send_message(chat_id, "Утренняя повестка\n\n" + text)
@@ -258,7 +276,7 @@ def parse_reminder(text):
         delta = timedelta(hours=n) if m.group(2).startswith("час") else timedelta(minutes=n)
         rest = text[m.end():].strip(" :,-")
         return now + delta, rest
-    m = re.search(r"напомни\s+(?:мне\s+)?(завтра|сегодня)?\s*в\s+(\d{1,2})[:.](\d{2})", low)
+    m = re.search(r"напомни\s+(?:мне\s+)?(завтра|сегодня)?\s*в\s+(\d{1,2})\s*[:. ]\s*(\d{2})", low)
     if m:
         day, hh, mm = m.group(1), int(m.group(2)), int(m.group(3))
         when = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
