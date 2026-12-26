@@ -479,6 +479,31 @@ def chat(m):
             return
     bot.send_chat_action(m.chat.id, "typing")
     reply(m, ask(m.chat.id, text))
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading as _th, json as _json, os as _os
 
+class _AppHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Jarvis alive")
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            data = _json.loads(self.rfile.read(length) or b"{}")
+            text = data.get("text", "")
+            answer = ask("app", text)
+        except Exception as e:
+            answer = f"Ошибка сервера, сэр: {e}"
+        body = _json.dumps({"answer": answer}, ensure_ascii=False).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+
+_th.Thread(target=lambda: HTTPServer(("0.0.0.0", int(_os.environ.get("PORT", 10000))), _AppHandler).serve_forever(), daemon=True).start()
 print("Jarvis started", flush=True)
 bot.infinity_polling()
