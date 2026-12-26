@@ -72,6 +72,22 @@ class Ping(BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"Jarvis alive")
+    def do_POST(self):
+        if self.path != "/chat":
+            self.send_response(404)
+            self.end_headers()
+            return
+        length = int(self.headers.get("Content-Length", 0))
+        data = json.loads(self.rfile.read(length) or b"{}")
+        text = (data.get("text") or "").strip()
+        chat_id = memory.get("owner_chat_id", "app")
+        answer = ask(chat_id, text) if text else "Сэр, я слушаю."
+        body = json.dumps({"answer": answer}, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
     def log_message(self, *a):
         pass
 
